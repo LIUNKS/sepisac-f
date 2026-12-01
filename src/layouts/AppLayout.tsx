@@ -29,6 +29,7 @@ import {
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { ThemeToggle } from '@/components/theme-toggle';
+import { ChatbotWidget } from '@/features/chatbot';
 
 const NAVIGATION = [
     { name: 'Dashboard', to: '/dashboard', icon: LayoutGrid, roles: ['SUPERADMIN', 'ADMIN_EMPRESA', 'GERENCIA'] },
@@ -322,6 +323,8 @@ export const AppLayout = () => {
                     <Outlet />
                 </div>
             </main>
+
+            <ChatbotWidget />
         </div>
     );
 };

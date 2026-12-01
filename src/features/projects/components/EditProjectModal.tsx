@@ -3,7 +3,7 @@ import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Loader2 } from 'lucide-react';
+import { AlertTriangle, Loader2, Receipt } from 'lucide-react';
 import { toast } from 'sonner';
 
 import {
@@ -103,10 +103,18 @@ export const EditProjectModal = ({ project, isOpen, onClose }: EditProjectModalP
                 endDate: data.endDate || null,
             });
         },
-        onSuccess: () => {
+        onSuccess: (_data, variables) => {
             queryClient.invalidateQueries({ queryKey: ['projects'] });
             queryClient.invalidateQueries({ queryKey: ['project-resource-requirements'] });
-            toast.success('Proyecto actualizado exitosamente');
+            queryClient.invalidateQueries({ queryKey: ['invoices'] });
+            queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+            const transitionedToCompleted =
+                normalizedCurrentStatus !== 'COMPLETADO' && variables.status === 'COMPLETADO';
+            toast.success(
+                transitionedToCompleted
+                    ? 'Proyecto completado y factura generada automáticamente en Facturación'
+                    : 'Proyecto actualizado exitosamente'
+            );
             onClose();
             form.reset();
         },
@@ -193,6 +201,14 @@ export const EditProjectModal = ({ project, isOpen, onClose }: EditProjectModalP
                                         {blockedFromStart && selectedStatus === 'EN_PROCESO' && (
                                             <p className="text-[11px] text-destructive font-medium">
                                                 No es posible guardar el cambio a En Proceso mientras falten recursos presupuestados.
+                                            </p>
+                                        )}
+                                        {normalizedCurrentStatus !== 'COMPLETADO' && selectedStatus === 'COMPLETADO' && (
+                                            <p className="text-[11px] text-emerald-600 dark:text-emerald-400 flex items-center gap-1 mt-1">
+                                                <Receipt className="w-3.5 h-3.5 shrink-0" />
+                                                <span>
+                                                    Al guardar como Completado se generará automáticamente la factura en el módulo de Facturación.
+                                                </span>
                                             </p>
                                         )}
                                         <FormMessage />

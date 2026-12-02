@@ -1,5 +1,16 @@
-import { useState, useRef, useEffect, useMemo, type FormEvent } from 'react';
-import { MessageSquare, Bot, Send, X, RotateCcw, Sparkles, Loader2 } from 'lucide-react';
+import { useState, useRef, useEffect, useMemo, Fragment, type FormEvent, type ReactNode } from 'react';
+import {
+    MessageSquare,
+    Bot,
+    Send,
+    X,
+    RotateCcw,
+    Sparkles,
+    Loader2,
+    Maximize2,
+    Minimize2,
+    RefreshCw,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -20,13 +31,208 @@ const createWelcomeMessage = (): ChatMessage => ({
     id: 'welcome',
     role: 'assistant',
     content:
-        '¡Hola! Soy el asistente de SEPI S.A.C. Puedo responder consultas únicamente sobre tus datos y el funcionamiento de la plataforma (proyectos, cotizaciones, facturación, inventario o maquinaria según tu rol).',
+        '¡Hola! Soy el asistente de **SEPI S.A.C.** Puedo responder consultas sobre tus datos y el uso de la plataforma (proyectos, cotizaciones, facturación, inventario o maquinaria según tu rol).',
     timestamp: '',
 });
+
+const renderInlineMarkdown = (text: string): ReactNode[] => {
+    const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g);
+    return tokens.map((token, idx) => {
+        if (token.startsWith('**') && token.endsWith('**') && token.length > 4) {
+            return (
+                <strong key={idx} className="font-semibold text-foreground">
+                    {token.slice(2, -2)}
+                </strong>
+            );
+        }
+        if (token.startsWith('`') && token.endsWith('`') && token.length > 2) {
+            return (
+                <code
+                    key={idx}
+                    className="px-1 py-0.5 rounded bg-secondary text-foreground font-mono text-[11px] border border-border/60"
+                >
+                    {token.slice(1, -1)}
+                </code>
+            );
+        }
+        if (token.startsWith('*') && token.endsWith('*') && token.length > 2) {
+            return (
+                <em key={idx} className="italic">
+                    {token.slice(1, -1)}
+                </em>
+            );
+        }
+        return <Fragment key={idx}>{token}</Fragment>;
+    });
+};
+
+const isTableRow = (line: string): boolean => {
+    const trimmed = line.trim();
+    return trimmed.startsWith('|') && trimmed.endsWith('|') && trimmed.length > 2;
+};
+
+const isTableSeparator = (line: string): boolean =>
+    /^\|[\s:|-]+\|$/.test(line.trim());
+
+const splitTableCells = (line: string): string[] =>
+    line
+        .trim()
+        .slice(1, -1)
+        .split('|')
+        .map((c) => c.trim());
+
+const renderAssistantMarkdown = (content: string): ReactNode => {
+    const lines = content.replace(/\r\n/g, '\n').split('\n');
+    const blocks: ReactNode[] = [];
+    let i = 0;
+
+    while (i < lines.length) {
+        const rawLine = lines[i];
+        const trimmed = rawLine.trim();
+
+        if (!trimmed) {
+            i += 1;
+            continue;
+        }
+
+        // Markdown Table block
+        if (isTableRow(trimmed) && i + 1 < lines.length && isTableSeparator(lines[i + 1])) {
+            const headers = splitTableCells(trimmed);
+            i += 2;
+            const rows: string[][] = [];
+            while (i < lines.length && isTableRow(lines[i])) {
+                if (!isTableSeparator(lines[i])) {
+                    rows.push(splitTableCells(lines[i]));
+                }
+                i += 1;
+            }
+            blocks.push(
+                <div key={`tbl-${i}`} className="my-2 overflow-x-auto rounded-lg border border-border bg-background/70">
+                    <table className="w-full text-[11px] border-collapse">
+                        <thead>
+                            <tr className="bg-secondary/70 border-b border-border text-left">
+                                {headers.map((h, hIdx) => (
+                                    <th key={hIdx} className="px-2.5 py-1.5 font-semibold text-foreground whitespace-nowrap">
+                                        {renderInlineMarkdown(h)}
+                                    </th>
+                                ))}
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {rows.map((row, rIdx) => (
+                                <tr key={rIdx} className="border-b border-border/50 last:border-0 odd:bg-background/30">
+                                    {headers.map((_, cIdx) => (
+                                        <td key={cIdx} className="px-2.5 py-1.5 align-top">
+                                            {renderInlineMarkdown(row[cIdx] ?? '')}
+                                        </td>
+                                    ))}
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            );
+            continue;
+        }
+
+        // Heading
+        const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+        if (headingMatch) {
+            blocks.push(
+                <p key={`h-${i}`} className="font-bold text-foreground text-xs mt-1.5 mb-0.5">
+                    {renderInlineMarkdown(headingMatch[2])}
+                </p>
+            );
+            i += 1;
+            continue;
+        }
+
+        // Unordered list
+        if (/^[-*•]\s+/.test(trimmed)) {
+            const items: string[] = [];
+            while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
+                items.push(lines[i].trim().replace(/^[-*•]\s+/, ''));
+                i += 1;
+            }
+            blocks.push(
+                <ul key={`ul-${i}`} className="my-1.5 space-y-1.5 pl-4 list-disc marker:text-primary">
+                    {items.map((item, idx) => (
+                        <li key={idx} className="leading-relaxed">
+                            {renderInlineMarkdown(item)}
+                        </li>
+                    ))}
+                </ul>
+            );
+            continue;
+        }
+
+        // Ordered list
+        if (/^\d+\.\s+/.test(trimmed)) {
+            const items: string[] = [];
+            while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+                items.push(lines[i].trim().replace(/^\d+\.\s+/, ''));
+                i += 1;
+            }
+            blocks.push(
+                <ol key={`ol-${i}`} className="my-1.5 space-y-1.5 pl-4 list-decimal marker:text-primary marker:font-semibold">
+                    {items.map((item, idx) => (
+                        <li key={idx} className="leading-relaxed">
+                            {renderInlineMarkdown(item)}
+                        </li>
+                    ))}
+                </ol>
+            );
+            continue;
+        }
+
+        // Paragraph (group consecutive regular lines)
+        const paraLines: string[] = [];
+        while (
+            i < lines.length &&
+            lines[i].trim() !== '' &&
+            !/^[-*•]\s+/.test(lines[i].trim()) &&
+            !/^\d+\.\s+/.test(lines[i].trim()) &&
+            !/^#{1,4}\s+/.test(lines[i].trim()) &&
+            !(isTableRow(lines[i]) && i + 1 < lines.length && isTableSeparator(lines[i + 1]))
+        ) {
+            paraLines.push(lines[i].trim());
+            i += 1;
+        }
+        blocks.push(
+            <p key={`p-${i}`} className="leading-relaxed">
+                {paraLines.map((line, lIdx) => (
+                    <Fragment key={lIdx}>
+                        {lIdx > 0 && <br />}
+                        {renderInlineMarkdown(line)}
+                    </Fragment>
+                ))}
+            </p>
+        );
+    }
+
+    return <div className="space-y-1.5">{blocks}</div>;
+};
+
+const buildCleanHistory = (msgs: ChatMessage[]): ChatbotHistoryItem[] => {
+    const clean: ChatbotHistoryItem[] = [];
+    for (let i = 0; i < msgs.length; i += 1) {
+        const curr = msgs[i];
+        if (curr.id === 'welcome' || curr.isError) {
+            continue;
+        }
+        // Skip a user message whose immediate reply failed with an error
+        if (curr.role === 'user' && msgs[i + 1]?.isError) {
+            continue;
+        }
+        clean.push({ role: curr.role, content: curr.content });
+    }
+    return clean.slice(-6);
+};
 
 export const ChatbotWidget = () => {
     const { user, hasRole } = useAuthStore();
     const [isOpen, setIsOpen] = useState(false);
+    const [isExpanded, setIsExpanded] = useState(false);
     const [input, setInput] = useState('');
     const [messages, setMessages] = useState<ChatMessage[]>(() => [createWelcomeMessage()]);
     const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -51,14 +257,8 @@ export const ChatbotWidget = () => {
         }
     }, [messages, isOpen, isPending]);
 
-    const handleSend = async (rawText?: string) => {
-        const trimmed = (rawText ?? input).trim();
-        if (!trimmed || isPending) return;
-
-        const history: ChatbotHistoryItem[] = messages
-            .filter((m) => m.id !== 'welcome' && !m.isError)
-            .slice(-6)
-            .map((m) => ({ role: m.role, content: m.content }));
+    const sendChatTurn = async (trimmed: string, baseMessages: ChatMessage[]) => {
+        const history = buildCleanHistory(baseMessages);
 
         const userMsg: ChatMessage = {
             id: nextMessageId('u'),
@@ -67,10 +267,7 @@ export const ChatbotWidget = () => {
             timestamp: '',
         };
 
-        setMessages((prev) => [...prev, userMsg]);
-        if (!rawText) {
-            setInput('');
-        }
+        setMessages([...baseMessages, userMsg]);
 
         try {
             const response = await sendQuestion({
@@ -101,9 +298,30 @@ export const ChatbotWidget = () => {
                 content: axiosMessage || 'No se pudo obtener respuesta del asistente en este momento.',
                 timestamp: '',
                 isError: true,
+                retryText: trimmed,
             };
             setMessages((prev) => [...prev, errorMsg]);
         }
+    };
+
+    const handleSend = async (rawText?: string) => {
+        const trimmed = (rawText ?? input).trim();
+        if (!trimmed || isPending) return;
+        if (!rawText) {
+            setInput('');
+        }
+        await sendChatTurn(trimmed, messages);
+    };
+
+    const handleRetry = async (errorId: string, retryText: string) => {
+        if (isPending || !retryText) return;
+        const errIndex = messages.findIndex((m) => m.id === errorId);
+        let filtered = messages;
+        if (errIndex >= 0) {
+            const removeStart = errIndex > 0 && messages[errIndex - 1]?.role === 'user' ? errIndex - 1 : errIndex;
+            filtered = [...messages.slice(0, removeStart), ...messages.slice(errIndex + 1)];
+        }
+        await sendChatTurn(retryText, filtered);
     };
 
     const handleSubmit = (e: FormEvent) => {
@@ -119,7 +337,14 @@ export const ChatbotWidget = () => {
     return (
         <div className="fixed bottom-5 right-5 z-50 flex flex-col items-end gap-3">
             {isOpen && (
-                <Card className="w-[calc(100vw-2rem)] sm:w-[390px] h-[520px] max-h-[80vh] flex flex-col shadow-2xl border-border bg-card overflow-hidden">
+                <Card
+                    className={cn(
+                        'w-[calc(100vw-2rem)] flex flex-col shadow-2xl border-border bg-card overflow-hidden transition-all duration-200',
+                        isExpanded
+                            ? 'sm:w-[580px] h-[76vh] max-h-[760px]'
+                            : 'sm:w-[420px] h-[550px] max-h-[82vh]'
+                    )}
+                >
                     {/* Header */}
                     <div className="px-4 py-3 border-b border-border bg-primary text-primary-foreground flex items-center justify-between shrink-0">
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -143,6 +368,16 @@ export const ChatbotWidget = () => {
                         </div>
 
                         <div className="flex items-center gap-1 shrink-0">
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                className="hidden sm:inline-flex w-7 h-7 text-primary-foreground hover:bg-primary-foreground/15 hover:text-primary-foreground"
+                                title={isExpanded ? 'Contraer ventana' : 'Ampliar ventana'}
+                                onClick={() => setIsExpanded((prev) => !prev)}
+                            >
+                                {isExpanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                            </Button>
                             <Button
                                 type="button"
                                 variant="ghost"
@@ -176,15 +411,34 @@ export const ChatbotWidget = () => {
                             >
                                 <div
                                     className={cn(
-                                        'max-w-[85%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap shadow-2xs',
+                                        'rounded-2xl px-3.5 py-2.5 text-xs shadow-2xs',
                                         msg.role === 'user'
-                                            ? 'bg-primary text-primary-foreground rounded-br-sm'
+                                            ? 'max-w-[85%] bg-primary text-primary-foreground rounded-br-sm whitespace-pre-wrap leading-relaxed'
                                             : msg.isError
-                                                ? 'bg-destructive/10 text-destructive border border-destructive/20 rounded-bl-sm'
-                                                : 'bg-card text-foreground border border-border rounded-bl-sm'
+                                                ? 'max-w-[90%] bg-destructive/10 text-destructive border border-destructive/20 rounded-bl-sm leading-relaxed'
+                                                : 'max-w-[92%] bg-card text-foreground border border-border rounded-bl-sm'
                                     )}
                                 >
-                                    {msg.content}
+                                    {msg.role === 'user' ? (
+                                        msg.content
+                                    ) : msg.isError ? (
+                                        <div className="space-y-2">
+                                            <p>{msg.content}</p>
+                                            {msg.retryText && (
+                                                <button
+                                                    type="button"
+                                                    disabled={isPending}
+                                                    onClick={() => void handleRetry(msg.id, msg.retryText!)}
+                                                    className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-md bg-background text-foreground border border-border hover:bg-secondary transition-colors disabled:opacity-50"
+                                                >
+                                                    <RefreshCw className="w-3 h-3" />
+                                                    <span>Reintentar consulta</span>
+                                                </button>
+                                            )}
+                                        </div>
+                                    ) : (
+                                        renderAssistantMarkdown(msg.content)
+                                    )}
                                 </div>
                             </div>
                         ))}
